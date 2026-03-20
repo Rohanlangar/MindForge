@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "MindForge",
+  "description": "Focus tracking companion for MindForge desktop app",
+  "version": "1.0.0",
+  "permissions": ["tabs", "activeTab", "storage", "notifications"],
+  "host_permissions": ["http://localhost:39871/*", "<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}
