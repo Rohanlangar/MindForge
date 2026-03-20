@@ -17,11 +17,14 @@ const MF_NUDGE_HOST_ID = 'mindforge-nudge-host';
 const MF_INDICATOR_HOST_ID = 'mindforge-indicator-host';
 const MF_INTERVENTION_HOST_ID = 'mindforge-intervention-host';
 const MF_REMINDER_HOST_ID = 'mindforge-reminder-host';
+const MF_NEUTRAL_TIMER_HOST_ID = 'mindforge-neutral-timer-host';
 
 let mfOverlayTimer = null;
 let mfNudgeTimer = null;
 let mfInterventionTimer = null;
 let mfReminderTimer = null;
+let mfNeutralDelayTimer = null;
+let mfNeutralDismissed = false;
 let mfCachedCSS = null;
 
 async function mfGetOverlayCSS() {
@@ -253,12 +256,84 @@ function hideGoalReminder() {
   mfRemoveShadowHost(MF_REMINDER_HOST_ID);
 }
 
+// ─── Neutral Site Timer ───
+
+async function showNeutralTimer(data = {}) {
+  hideNeutralTimer();
+
+  const css = await mfGetOverlayCSS();
+  const { host, shadow } = mfCreateShadowHost(MF_NEUTRAL_TIMER_HOST_ID);
+  host.style.cssText += 'top: 0 !important; left: 0 !important; right: 0 !important; width: 100% !important;';
+
+  const goalDisplay = data.goal || 'Focus Session';
+  const hostname = data.hostname || window.location.hostname;
+
+  shadow.innerHTML = `
+    <style>${css}</style>
+    <div class="mf-neutral-timer">
+      <span class="mf-neutral-timer-icon">⏰</span>
+      <span class="mf-neutral-timer-text">
+        You've been on <strong>${mfEscapeHtml(hostname)}</strong> for 3 minutes.
+        Is this helping with: <strong>${mfEscapeHtml(goalDisplay)}</strong>?
+      </span>
+      <div class="mf-neutral-timer-actions">
+        <button class="mf-neutral-timer-btn mf-neutral-timer-btn-remind" id="mf-neutral-remind">Remind in 5 min</button>
+        <button class="mf-neutral-timer-btn mf-neutral-timer-btn-back" id="mf-neutral-back">Go back</button>
+        <button class="mf-neutral-timer-btn mf-neutral-timer-btn-dismiss" id="mf-neutral-dismiss">Dismiss</button>
+      </div>
+    </div>
+  `;
+
+  // "Remind in 5 min" — hide popup, show again after 5 min
+  shadow.getElementById('mf-neutral-remind').addEventListener('click', () => {
+    hideNeutralTimer();
+    mfNeutralDelayTimer = setTimeout(() => {
+      if (!mfNeutralDismissed) showNeutralTimer(data);
+    }, 5 * 60 * 1000);
+  });
+
+  // "Go back" — navigate back
+  shadow.getElementById('mf-neutral-back').addEventListener('click', () => {
+    hideNeutralTimer();
+    history.back();
+  });
+
+  // "Dismiss" — hide until tab switch (page navigation will reset)
+  shadow.getElementById('mf-neutral-dismiss').addEventListener('click', () => {
+    mfNeutralDismissed = true;
+    hideNeutralTimer();
+  });
+}
+
+function hideNeutralTimer() {
+  if (mfNeutralDelayTimer) { clearTimeout(mfNeutralDelayTimer); mfNeutralDelayTimer = null; }
+  mfRemoveShadowHost(MF_NEUTRAL_TIMER_HOST_ID);
+}
+
+/**
+ * Schedule the neutral timer to show after a delay (default 3 min).
+ * Called when background classifies a page as neutral during an active session.
+ */
+function scheduleNeutralTimer(data = {}) {
+  // Clear any previous scheduled timer
+  hideNeutralTimer();
+  mfNeutralDismissed = false;
+
+  const delayMs = data.delayMs || 3 * 60 * 1000; // 3 minutes default
+  mfNeutralDelayTimer = setTimeout(() => {
+    if (!mfNeutralDismissed) showNeutralTimer(data);
+  }, delayMs);
+  console.log(`[MindForge] Neutral timer scheduled — ${delayMs / 1000}s for ${data.hostname}`);
+}
+
 function hideAllOverlays() {
   hideFullOverlay();
   hideNudgeBanner();
   hideIntervention();
   hideIndicator();
   hideGoalReminder();
+  hideNeutralTimer();
+  mfNeutralDismissed = false;
 }
 
 // ─── Message Handler ───
@@ -320,6 +395,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: true });
       break;
 
+    case 'SHOW_NEUTRAL_TIMER':
+      scheduleNeutralTimer(message);
+      sendResponse({ ok: true });
+      break;
+
     default:
       sendResponse({ ok: false, error: 'Unknown message type' });
   }
@@ -361,3 +441,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     console.log('[MindForge] Auto-extract error:', err.message);
   }
 })();
+
+// ─── YouTube SPA Navigation Handler ───
+// YouTube doesn't do full page reloads — it fires 'yt-navigate-finish'
+// when navigating between videos. Re-extract content on each navigation.
+
+if (window.location.hostname.includes('youtube.com')) {
+  document.addEventListener('yt-navigate-finish', async () => {
+    console.log('[MindForge] YouTube SPA navigation detected');
+    // Small delay for DOM to update with new video info
+    await new Promise(r => setTimeout(r, 1500));
+    try {
+      let extractedContent;
+      if (typeof MindForgeExtractor !== 'undefined' && MindForgeExtractor.extractPageContent) {
+        extractedContent = await MindForgeExtractor.extractPageContent();
+      } else {
+        extractedContent = {
+          title: document.title,
+          url: window.location.href,
+          hostname: window.location.hostname,
+          content: document.title,
+          extractionMethod: 'basic',
+        };
+      }
+      chrome.runtime.sendMessage({
+        type: 'CONTENT_EXTRACTED',
+        data: extractedContent,
+      }).catch(() => {});
+    } catch (err) {
+      console.log('[MindForge] YouTube SPA re-extract error:', err.message);
+    }
+  });
+}

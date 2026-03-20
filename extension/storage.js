@@ -17,12 +17,12 @@ const HISTORY_MAX = 50;
 // ─── Generic helpers ───
 
 async function _get(key) {
-  const result = await chrome.storage.sync.get(key);
+  const result = await chrome.storage.local.get(key);
   return result[key] ?? DEFAULTS[key];
 }
 
 async function _set(key, value) {
-  await chrome.storage.sync.set({ [key]: value });
+  await chrome.storage.local.set({ [key]: value });
 }
 
 // ─── Allowlist ───

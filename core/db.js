@@ -238,6 +238,123 @@ async function updateStreak(date) {
     .eq('date', date);
 }
 
+// ═══════════════════════════════════════
+//  ANALYTICS FUNCTIONS (NEW)
+// ═══════════════════════════════════════
+
+/**
+ * Batch insert per-tab analytics data
+ */
+async function insertTabAnalytics(entries) {
+  if (!supabase || !entries || entries.length === 0) return;
+
+  const { error } = await supabase.from('tab_analytics').insert(entries);
+  if (error) console.error('[DB] insertTabAnalytics error:', error.message);
+}
+
+/**
+ * Get content type preferences for the last N days
+ */
+async function getContentPreferences(days = 7) {
+  if (!supabase) return { text: 0, video: 0, interactive: 0, audio: 0 };
+
+  const since = Date.now() - days * 24 * 60 * 60 * 1000;
+  const { data, error } = await supabase
+    .from('tab_analytics')
+    .select('content_type, active_seconds')
+    .gte('timestamp', since);
+
+  if (error) {
+    console.error('[DB] getContentPreferences error:', error.message);
+    return { text: 0, video: 0, interactive: 0, audio: 0 };
+  }
+
+  const prefs = { text: 0, video: 0, interactive: 0, audio: 0 };
+  (data || []).forEach(row => {
+    const ct = row.content_type || 'text';
+    prefs[ct] = (prefs[ct] || 0) + (row.active_seconds || 0);
+  });
+
+  return prefs;
+}
+
+/**
+ * Get time breakdown by category for the last N days
+ */
+async function getTimeBreakdownDB(days = 7) {
+  if (!supabase) return { productive: 0, distraction: 0, neutral: 0 };
+
+  const since = Date.now() - days * 24 * 60 * 60 * 1000;
+  const { data, error } = await supabase
+    .from('tab_analytics')
+    .select('category, active_seconds')
+    .gte('timestamp', since);
+
+  if (error) {
+    console.error('[DB] getTimeBreakdownDB error:', error.message);
+    return { productive: 0, distraction: 0, neutral: 0 };
+  }
+
+  const breakdown = { productive: 0, distraction: 0, neutral: 0 };
+  (data || []).forEach(row => {
+    const cat = row.category || 'neutral';
+    breakdown[cat] = (breakdown[cat] || 0) + (row.active_seconds || 0);
+  });
+
+  return breakdown;
+}
+
+/**
+ * Get study habit insights
+ * Returns: preferred content type, peak study hours, avg session patterns
+ */
+async function getStudyHabits() {
+  if (!supabase) return { preferredFormat: 'text', peakHours: [], avgSessionMinutes: 0 };
+
+  // Content type preferences
+  const prefs = await getContentPreferences(30); // Last 30 days
+  const preferredFormat = Object.entries(prefs)
+    .sort((a, b) => b[1] - a[1])[0]?.[0] || 'text';
+
+  // Peak study hours from productive tab analytics
+  const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const { data: productiveData } = await supabase
+    .from('tab_analytics')
+    .select('timestamp, active_seconds')
+    .eq('category', 'productive')
+    .gte('timestamp', thirtyDaysAgo);
+
+  // Group by hour
+  const hourBuckets = {};
+  (productiveData || []).forEach(row => {
+    const hour = new Date(row.timestamp).getHours();
+    hourBuckets[hour] = (hourBuckets[hour] || 0) + (row.active_seconds || 0);
+  });
+
+  const peakHours = Object.entries(hourBuckets)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([hour, seconds]) => ({ hour: parseInt(hour), seconds }));
+
+  // Average session duration
+  const { data: sessions } = await supabase
+    .from('sessions')
+    .select('deep_work_minutes')
+    .gte('start_time', thirtyDaysAgo);
+
+  const totalMinutes = (sessions || []).reduce((sum, s) => sum + (s.deep_work_minutes || 0), 0);
+  const avgSessionMinutes = sessions && sessions.length > 0
+    ? Math.round(totalMinutes / sessions.length) : 0;
+
+  return {
+    preferredFormat,
+    contentBreakdown: prefs,
+    peakHours,
+    avgSessionMinutes,
+    totalSessions: (sessions || []).length,
+  };
+}
+
 module.exports = {
   initDB,
   getDB,
@@ -249,4 +366,8 @@ module.exports = {
   getFocusDebt,
   getDailyHabits,
   updateHabit,
+  insertTabAnalytics,
+  getContentPreferences,
+  getTimeBreakdownDB,
+  getStudyHabits,
 };

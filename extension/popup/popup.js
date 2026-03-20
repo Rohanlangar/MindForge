@@ -1,5 +1,6 @@
-// MindForge Popup — Control Panel Logic
+// MindForge Popup — Control Panel Logic v3.0
 // All communication goes through chrome.runtime.sendMessage to background.js
+// Includes: Insights tab, ML feedback, content type display, analytics
 
 // ─── State ───
 let currentTab = null;
@@ -16,6 +17,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupBreakMode();
   setupSiteActions();
   setupSettings();
+  setupFeedback();
   await refresh();
 
   // Auto-refresh every 3 seconds while popup is open
@@ -38,6 +40,7 @@ function setupTabs() {
       if (panel) panel.classList.add('active');
 
       // Refresh data when switching tabs
+      if (tab.dataset.tab === 'insights') loadInsights();
       if (tab.dataset.tab === 'summary') loadSummary();
       if (tab.dataset.tab === 'settings') loadSettings();
     });
@@ -105,7 +108,7 @@ async function refresh() {
 
 // ─── Score Ring ───
 function updateScoreRing(score, label) {
-  const circumference = 2 * Math.PI * 52; // r=52
+  const circumference = 2 * Math.PI * 52;
   const offset = circumference * (1 - score / 100);
 
   const fill = $('score-ring-fill');
@@ -133,11 +136,15 @@ function updateClassification(classification, tab) {
   const dot = $('classification-dot');
   const text = $('classification-text');
   const conf = $('classification-confidence');
+  const meta = $('classification-meta');
+  const ctBadge = $('meta-content-type');
+  const methodBadge = $('meta-method');
 
   if (!classification || classification.category === 'unknown') {
     dot.className = 'classification-dot';
     text.textContent = tab ? new URL(tab.url).hostname : '—';
     conf.textContent = '';
+    hide(meta);
     return;
   }
 
@@ -150,6 +157,27 @@ function updateClassification(classification, tab) {
     conf.textContent = `${Math.round(classification.confidence * 100)}%`;
   } else {
     conf.textContent = '';
+  }
+
+  // Show content type and method badges
+  if (classification.contentType || classification.method) {
+    show(meta);
+    if (ctBadge && classification.contentType) {
+      const icons = { text: '📄', video: '🎬', interactive: '🖥️', audio: '🎧' };
+      ctBadge.textContent = `${icons[classification.contentType] || ''} ${classification.contentType}`;
+    }
+    if (methodBadge && classification.method) {
+      const methodLabels = {
+        'domain-tier': 'Domain List',
+        'knn-personalized': 'ML (Personalized)',
+        'naive-bayes': 'ML (Naive Bayes)',
+        'keyword-fallback': 'Keyword',
+        'no-session': 'No Session',
+      };
+      methodBadge.textContent = methodLabels[classification.method] || classification.method;
+    }
+  } else {
+    hide(meta);
   }
 }
 
@@ -192,6 +220,116 @@ function setupSiteActions() {
     $('block-btn').textContent = '🚫 Added!';
     setTimeout(() => { $('block-btn').textContent = '🚫 Always block'; }, 1500);
   });
+}
+
+// ─── ML Feedback ───
+function setupFeedback() {
+  $('feedback-productive').addEventListener('click', async () => {
+    if (!currentTab?.url) return;
+    await submitFeedback('productive');
+  });
+
+  $('feedback-distraction').addEventListener('click', async () => {
+    if (!currentTab?.url) return;
+    await submitFeedback('distraction');
+  });
+}
+
+async function submitFeedback(category) {
+  if (!currentTab?.url) return;
+
+  const hostname = new URL(currentTab.url).hostname.replace(/^www\./, '');
+  const result = await sendMessage({
+    type: 'SUBMIT_FEEDBACK',
+    category,
+    hostname,
+    url: currentTab.url,
+    title: currentTab.title || '',
+    content: '',
+  });
+
+  const statusEl = $('feedback-status');
+  if (result.ok) {
+    statusEl.textContent = `✓ Learned! (${result.totalExamples} total examples)`;
+    statusEl.style.color = 'var(--score-green)';
+  } else {
+    statusEl.textContent = '✗ Error submitting feedback';
+    statusEl.style.color = 'var(--score-red)';
+  }
+  show(statusEl);
+  setTimeout(() => hide(statusEl), 3000);
+}
+
+// ─── Insights Tab ───
+async function loadInsights() {
+  try {
+    const analytics = await sendMessage({ type: 'GET_ANALYTICS' });
+
+    if (!analytics || analytics.error) return;
+
+    // Time breakdown bars
+    const tb = analytics.timeBreakdown;
+    if (tb && tb.category) {
+      const { productive, distraction, neutral } = tb.category;
+      const total = productive + distraction + neutral;
+
+      if (total > 0) {
+        $('time-bar-productive').style.width = `${(productive / total) * 100}%`;
+        $('time-bar-distraction').style.width = `${(distraction / total) * 100}%`;
+        $('time-bar-neutral').style.width = `${(neutral / total) * 100}%`;
+      }
+
+      $('time-val-productive').textContent = formatDuration(productive);
+      $('time-val-distraction').textContent = formatDuration(distraction);
+      $('time-val-neutral').textContent = formatDuration(neutral);
+    }
+
+    // Content type preferences
+    if (tb && tb.contentType) {
+      $('pref-text').textContent = formatDuration(tb.contentType.text || 0);
+      $('pref-video').textContent = formatDuration(tb.contentType.video || 0);
+      $('pref-interactive').textContent = formatDuration(tb.contentType.interactive || 0);
+      $('pref-audio').textContent = formatDuration(tb.contentType.audio || 0);
+    }
+
+    // Top sites
+    const container = $('insights-top-sites');
+    if (analytics.perSite && analytics.perSite.length > 0) {
+      const topSites = analytics.perSite.slice(0, 5);
+      container.innerHTML = '';
+      for (const site of topSites) {
+        const item = document.createElement('div');
+        item.className = 'site-time-item';
+        item.innerHTML = `
+          <div class="site-time-info">
+            <span class="site-time-dot ${site.category || 'neutral'}"></span>
+            <span class="site-time-host">${escapeHtml(site.hostname)}</span>
+          </div>
+          <span class="site-time-duration">${formatDuration(site.totalSeconds)}</span>
+        `;
+        container.appendChild(item);
+      }
+    } else {
+      container.innerHTML = '<div class="empty-list">No data yet — browse some pages</div>';
+    }
+
+    // ML Stats
+    if (analytics.mlStats) {
+      $('ml-total-examples').textContent = analytics.mlStats.totalExamples || 0;
+      const knnStatus = $('ml-knn-status');
+      if (analytics.mlStats.isReady) {
+        knnStatus.textContent = 'Active';
+        knnStatus.className = 'ml-status-badge active';
+      } else {
+        const needed = 5 - (analytics.mlStats.totalExamples || 0);
+        knnStatus.textContent = `Need ${Math.max(0, needed)} more`;
+        knnStatus.className = 'ml-status-badge';
+      }
+    }
+
+  } catch (err) {
+    console.error('[MindForge Popup] Insights error:', err);
+  }
 }
 
 // ─── Summary Tab ───
@@ -254,11 +392,6 @@ async function loadSummary() {
 
 // ─── Settings Tab ───
 async function loadSettings() {
-  // Extension toggle
-  const status = await sendMessage({ type: 'GET_SESSION_STATUS' });
-  // We don't have a direct settings getter in background, but we check via the response
-
-  // Load lists
   const lists = await sendMessage({ type: 'GET_LISTS' });
   renderList('allowlist-container', lists.allowlist || [], 'allowlist');
   renderList('blocklist-container', lists.blocklist || [], 'blocklist');
@@ -306,7 +439,17 @@ function renderList(containerId, items, listType) {
   });
 }
 
-// ─── Communication Helper ───
+// ─── Helpers ───
+
+function formatDuration(seconds) {
+  if (!seconds || seconds <= 0) return '0s';
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
+  const h = Math.floor(seconds / 3600);
+  const m = Math.round((seconds % 3600) / 60);
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
 function sendMessage(msg) {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage(msg, (response) => {
@@ -319,7 +462,6 @@ function sendMessage(msg) {
   });
 }
 
-// ─── HTML Escaping ───
 function escapeHtml(str) {
   const div = document.createElement('div');
   div.textContent = str || '';

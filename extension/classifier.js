@@ -1,13 +1,24 @@
-// MindForge — Classification Engine
+// MindForge — Classification Engine v3.0
 // Runs in the service worker (background.js context).
-// Domain tier checks + smart keyword-based classification.
+// 4-stage classification pipeline:
+//   1. Domain tier check (instant, goal-independent)
+//   2. KNN personalized check (goal-contextual, if ≥5 feedback examples)
+//   3. Naive Bayes ML classifier (general text classification)
+//   4. Keyword fallback (only if ML confidence < 0.4)
+
+import { extractFeatures, detectContentType, initFeatures } from './ml/featureExtractor.js';
+import { trainNaiveBayes, classifyNaiveBayes } from './ml/naiveBayes.js';
+import { classifyKNN, isKNNReady } from './ml/knnClassifier.js';
 
 // ─── Domain Tier Data ───
 
 const TIER1_DISTRACTIONS = [
   'instagram.com', 'twitter.com', 'x.com', 'netflix.com', 'tiktok.com',
-  'facebook.com', 'snapchat.com', 'twitch.tv', 'reddit.com', 'pinterest.com',
+  'facebook.com', 'snapchat.com', 'twitch.tv', 'pinterest.com',
   'tumblr.com', '9gag.com',
+  // NOTE: YouTube + Reddit are NOT here — they are mixed-content sites.
+  // Classification is determined by ML analysis of actual page content
+  // (video title, subreddit, post topic).
 ];
 
 const DEFAULT_TIER2_PRODUCTIVE = [
@@ -29,7 +40,7 @@ function getDomainTier(hostname, userAllowlist = [], userBlocklist = []) {
   return 'ambiguous';
 }
 
-// ─── Smart Keyword Classifier ───
+// ─── Legacy Keyword Classifier (Stage 4 fallback) ───
 
 const DISTRACTION_SIGNALS = [
   'meme', 'funny', 'viral', 'gossip', 'celebrity', 'trending',
@@ -52,94 +63,12 @@ const PRODUCTIVE_SIGNALS = [
   'introduction', 'overview', 'explained', 'deep dive',
 ];
 
-/**
- * Build a set of search tokens from the session goal.
- * Generates individual words, bigrams, and common abbreviations.
- * e.g., "operating system" → ["operating", "system", "operating system", "os"]
- */
-function buildGoalTokens(goal) {
-  if (!goal) return [];
-  const lower = goal.toLowerCase().trim();
-  const words = lower.split(/\s+/).filter(w => w.length > 1);
-  const tokens = new Set(words);
-
-  // Add bigrams (consecutive pairs)
-  for (let i = 0; i < words.length - 1; i++) {
-    tokens.add(words[i] + ' ' + words[i + 1]);
-  }
-
-  // Add full goal as a token
-  if (words.length > 1) tokens.add(lower);
-
-  // Generate common abbreviations (first letters)
-  if (words.length >= 2) {
-    const abbrev = words.map(w => w[0]).join('');
-    if (abbrev.length >= 2) tokens.add(abbrev);
-  }
-
-  return [...tokens];
-}
-
-/**
- * Check how relevant page content is to the session goal.
- * Searches across title, URL path, domain name, and content body.
- * Returns a score 0-1.
- */
-function computeGoalRelevance(goalTokens, extractedContent) {
-  if (goalTokens.length === 0) return 0;
-
-  const title = (extractedContent.title || '').toLowerCase();
-  const hostname = (extractedContent.hostname || '').toLowerCase().replace(/^www\./, '');
-  const content = (extractedContent.content || '').toLowerCase();
-  let pathname = '';
-  try { pathname = new URL(extractedContent.url).pathname.toLowerCase(); } catch {}
-
-  // Domain name parts (e.g., "os-book" → ["os", "book"])
-  const domainParts = hostname.replace(/\.(com|org|net|edu|io|dev|ai)$/g, '')
-    .split(/[-._]/).filter(p => p.length > 1);
-  const domainText = domainParts.join(' ');
-
-  // Search across all text sources with weighted importance
-  let matches = 0;
-  let totalWeight = 0;
-
-  for (const token of goalTokens) {
-    const weight = token.includes(' ') ? 3 : (token.length <= 2 ? 1 : 2);
-    totalWeight += weight;
-
-    // Check title (highest signal)
-    if (title.includes(token)) { matches += weight * 1.5; continue; }
-    // Check domain/URL (very high signal — os-book.com for "operating system")
-    if (domainText.includes(token) || pathname.includes(token)) { matches += weight * 1.3; continue; }
-    // Check content body
-    if (content.includes(token)) { matches += weight; continue; }
-  }
-
-  return totalWeight > 0 ? Math.min(matches / totalWeight, 1.0) : 0;
-}
-
-/**
- * Smart keyword classifier.
- * Analyzes: goal relevance, keyword signals, URL patterns, and content type.
- */
-function keywordClassify(extractedContent, sessionGoal) {
+function keywordClassify(extractedContent) {
   const title = (extractedContent.title || '').toLowerCase();
   const content = (extractedContent.content || '').toLowerCase();
   const url = (extractedContent.url || '').toLowerCase();
-  const hostname = (extractedContent.hostname || '').toLowerCase();
   const allText = [title, content, url].join(' ');
 
-  // ── 1. Goal relevance (most important signal) ──
-  const goalTokens = buildGoalTokens(sessionGoal);
-  const goalRelevance = computeGoalRelevance(goalTokens, extractedContent);
-
-  if (goalRelevance >= 0.15) {
-    const conf = Math.min(0.5 + goalRelevance * 0.5, 0.95);
-    console.log(`[MindForge] Goal relevance: ${goalRelevance.toFixed(2)} for "${sessionGoal}" → productive`);
-    return { category: 'productive', confidence: conf, label: `relevant to goal "${sessionGoal}"` };
-  }
-
-  // ── 2. Keyword signal scoring ──
   let distractionScore = 0;
   for (const kw of DISTRACTION_SIGNALS) {
     if (allText.includes(kw)) distractionScore++;
@@ -150,59 +79,38 @@ function keywordClassify(extractedContent, sessionGoal) {
     if (allText.includes(kw)) productiveScore++;
   }
 
-  // ── 3. YouTube-specific analysis ──
-  if (hostname.includes('youtube.com')) {
-    const educationalSignals = [
-      'lecture', 'tutorial', 'course', 'learn', 'explained', 'fundamentals',
-      'introduction', 'chapter', 'class', 'lesson', 'study', 'exam',
-      'university', 'college', 'professor', 'education', 'academic',
-      'how to', 'deep dive', 'overview', 'concepts',
-    ];
-    const entertainmentSignals = [
-      'vlog', 'reaction', 'roast', 'prank', 'challenge', 'unboxing',
-      'haul', 'compilation', 'fail', 'cringe', 'drama', 'beef',
-      'hot take', 'rant', 'exposed', 'cancelled', "we're so back",
-      'podcast', 'interview', 'tea', 'spill',
-    ];
-
-    let eduHits = 0, entHits = 0;
-    for (const s of educationalSignals) { if (title.includes(s)) eduHits++; }
-    for (const s of entertainmentSignals) { if (title.includes(s)) entHits++; }
-
-    // Also check if goal words appear in the video title
-    if (goalRelevance >= 0.15) eduHits += 2;
-
-    if (eduHits > entHits && eduHits >= 1) {
-      return { category: 'productive', confidence: 0.55 + Math.min(eduHits * 0.05, 0.3), label: 'educational video content' };
-    }
-    if (entHits > eduHits && entHits >= 1) {
-      return { category: 'distraction', confidence: 0.55 + Math.min(entHits * 0.05, 0.3), label: 'entertainment video content' };
-    }
-    // YouTube with no strong signals → slight distraction bias
-    if (goalRelevance < 0.1) {
-      return { category: 'distraction', confidence: 0.5, label: 'unrelated video content' };
-    }
-  }
-
-  // ── 4. General scoring ──
   if (productiveScore > distractionScore && productiveScore >= 1) {
-    return { category: 'productive', confidence: 0.5 + Math.min(productiveScore * 0.06, 0.3), label: 'educational or informational content' };
+    return { category: 'productive', confidence: 0.3 + Math.min(productiveScore * 0.05, 0.2), label: 'keyword: educational content' };
   }
 
   if (distractionScore > productiveScore && distractionScore >= 1) {
-    return { category: 'distraction', confidence: 0.5 + Math.min(distractionScore * 0.06, 0.3), label: 'entertainment or social content' };
+    return { category: 'distraction', confidence: 0.3 + Math.min(distractionScore * 0.05, 0.2), label: 'keyword: entertainment content' };
   }
 
-  // ── 5. Fallback: low-confidence neutral ──
-  return { category: 'neutral', confidence: 0.3, label: 'uncertain content' };
+  return { category: 'neutral', confidence: 0.25, label: 'keyword: uncertain content' };
 }
 
-// ─── Main classify function ───
+// ─── ML Model Initialization ───
+
+let _mlReady = false;
+
+function ensureMLReady() {
+  if (_mlReady) return;
+  try {
+    initFeatures();
+    trainNaiveBayes();
+    _mlReady = true;
+    console.log('[MindForge] ML models initialized successfully');
+  } catch (err) {
+    console.error('[MindForge] ML initialization error:', err);
+  }
+}
+
+// ─── Main classify function (4-stage pipeline) ───
 
 /**
  * Classify a page's content.
- * 1. Check domain tiers (fast path)
- * 2. If ambiguous + active session, use smart keyword classifier
+ * Returns { category, confidence, label, contentType, method }
  */
 async function classify(extractedContent, sessionGoal, userAllowlist = [], userBlocklist = [], sessionActive = false) {
   let hostname = extractedContent.hostname || '';
@@ -210,29 +118,90 @@ async function classify(extractedContent, sessionGoal, userAllowlist = [], userB
     try { hostname = new URL(extractedContent.url).hostname; } catch {}
   }
 
-  // Step 1: Domain tier check (instant)
+  // ─── Stage 1: Domain tier check (instant, goal-independent) ───
   const tier = getDomainTier(hostname, userAllowlist, userBlocklist);
 
   if (tier === 'distraction') {
+    const ct = detectContentType(extractedContent);
     console.log(`[MindForge] ✗ DISTRACTION (tier): ${hostname}`);
-    return { category: 'distraction', confidence: 1.0, label: 'Known distraction site' };
+    return { category: 'distraction', confidence: 1.0, label: 'Known distraction site', contentType: ct, method: 'domain-tier' };
   }
   if (tier === 'productive') {
+    const ct = detectContentType(extractedContent);
     console.log(`[MindForge] ✓ PRODUCTIVE (tier): ${hostname}`);
-    return { category: 'productive', confidence: 1.0, label: 'Known productive site' };
+    return { category: 'productive', confidence: 1.0, label: 'Known productive site', contentType: ct, method: 'domain-tier' };
   }
 
-  // Step 2: If no active session, mark neutral
+  // If no active session, mark neutral
   if (!sessionActive) {
+    const ct = detectContentType(extractedContent);
     console.log(`[MindForge] — NEUTRAL (no session): ${hostname}`);
-    return { category: 'neutral', confidence: 0.5, label: 'no active session' };
+    return { category: 'neutral', confidence: 0.5, label: 'no active session', contentType: ct, method: 'no-session' };
   }
 
-  // Step 3: Smart keyword classification for ambiguous sites
-  const result = keywordClassify(extractedContent, sessionGoal);
-  const icon = result.category === 'distraction' ? '✗' : result.category === 'productive' ? '✓' : '—';
-  console.log(`[MindForge] ${icon} ${result.category.toUpperCase()} (keyword): ${hostname} — ${result.label} — title: "${(extractedContent.title || '').substring(0, 60)}"`);
-  return result;
+  // ─── Initialize ML models if needed ───
+  ensureMLReady();
+
+  // ─── Extract features for ML stages ───
+  let featureResult;
+  try {
+    featureResult = extractFeatures(extractedContent, sessionGoal);
+  } catch (err) {
+    console.warn('[MindForge] Feature extraction failed:', err.message);
+    const kwResult = keywordClassify(extractedContent);
+    return { ...kwResult, contentType: 'text', method: 'keyword-fallback-error' };
+  }
+
+  const { vector: featureVector, contentType } = featureResult;
+
+  // ─── Stage 2: KNN personalized check (goal-contextual) ───
+  if (isKNNReady()) {
+    try {
+      const knnResult = classifyKNN(featureVector, sessionGoal);
+      if (knnResult && knnResult.confidence >= 0.5) {
+        console.log(`[MindForge] ${knnResult.category === 'distraction' ? '✗' : knnResult.category === 'productive' ? '✓' : '—'} ${knnResult.category.toUpperCase()} (KNN): ${hostname} — confidence: ${knnResult.confidence.toFixed(2)} — goal: "${sessionGoal}"`);
+        return {
+          category: knnResult.category,
+          confidence: knnResult.confidence,
+          label: `ML personalized: ${knnResult.category} (goal-contextual)`,
+          contentType,
+          method: 'knn-personalized',
+        };
+      }
+    } catch (err) {
+      console.warn('[MindForge] KNN classification failed:', err.message);
+    }
+  }
+
+  // ─── Stage 3: Naive Bayes general classifier ───
+  try {
+    const nbResult = classifyNaiveBayes(featureVector);
+
+    if (nbResult.confidence >= 0.4) {
+      const icon = nbResult.category === 'distraction' ? '✗' : nbResult.category === 'productive' ? '✓' : '—';
+      console.log(`[MindForge] ${icon} ${nbResult.category.toUpperCase()} (NaiveBayes): ${hostname} — confidence: ${nbResult.confidence.toFixed(2)} — scores: P=${nbResult.scores.productive.toFixed(2)} D=${nbResult.scores.distraction.toFixed(2)} N=${nbResult.scores.neutral.toFixed(2)}`);
+      return {
+        category: nbResult.category,
+        confidence: Math.min(nbResult.confidence, 0.9), // Cap at 0.9 since it's not domain-tier certainty
+        label: `ML classified: ${nbResult.category}`,
+        contentType,
+        method: 'naive-bayes',
+      };
+    }
+  } catch (err) {
+    console.warn('[MindForge] Naive Bayes classification failed:', err.message);
+  }
+
+  // ─── Stage 4: Keyword fallback ───
+  const kwResult = keywordClassify(extractedContent);
+  const icon = kwResult.category === 'distraction' ? '✗' : kwResult.category === 'productive' ? '✓' : '—';
+  console.log(`[MindForge] ${icon} ${kwResult.category.toUpperCase()} (keyword-fallback): ${hostname} — ${kwResult.label}`);
+
+  return {
+    ...kwResult,
+    contentType,
+    method: 'keyword-fallback',
+  };
 }
 
-export { classify, getDomainTier, keywordClassify };
+export { classify, getDomainTier, keywordClassify, ensureMLReady };

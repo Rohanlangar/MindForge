@@ -28,6 +28,7 @@
   <!-- Tab Navigation -->
   <div class="tabs">
     <button class="tab active" data-tab="status" id="tab-status">Status</button>
+    <button class="tab" data-tab="insights" id="tab-insights">Insights</button>
     <button class="tab" data-tab="summary" id="tab-summary">Summary</button>
     <button class="tab" data-tab="settings" id="tab-settings">Settings</button>
   </div>
@@ -69,6 +70,24 @@
           <span class="classification-text" id="classification-text">—</span>
           <span class="classification-confidence" id="classification-confidence"></span>
         </div>
+        <div class="classification-meta" id="classification-meta" style="display: none;">
+          <span class="meta-badge" id="meta-content-type"></span>
+          <span class="meta-badge" id="meta-method"></span>
+        </div>
+      </div>
+
+      <!-- ML Feedback -->
+      <div class="section feedback-section" id="feedback-section">
+        <div class="label">Teach the AI</div>
+        <div class="feedback-row">
+          <button class="feedback-btn feedback-productive" id="feedback-productive" title="This page is relevant to my goal">
+            ✓ Productive
+          </button>
+          <button class="feedback-btn feedback-distraction" id="feedback-distraction" title="This page is a distraction">
+            ✗ Distraction
+          </button>
+        </div>
+        <div class="feedback-status" id="feedback-status" style="display: none;"></div>
       </div>
 
       <!-- Actions -->
@@ -98,6 +117,87 @@
           <button class="action-btn block-btn" id="block-btn" title="Always block this site during sessions">
             🚫 Always block
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- INSIGHTS TAB (NEW) -->
+    <div class="tab-panel" id="panel-insights">
+      <!-- Time Breakdown -->
+      <div class="section">
+        <div class="label">Time Breakdown (This Session)</div>
+        <div class="insights-time-bars" id="insights-time-bars">
+          <div class="time-bar-row">
+            <span class="time-bar-label">Productive</span>
+            <div class="time-bar-track">
+              <div class="time-bar-fill productive" id="time-bar-productive" style="width: 0%"></div>
+            </div>
+            <span class="time-bar-value" id="time-val-productive">0m</span>
+          </div>
+          <div class="time-bar-row">
+            <span class="time-bar-label">Distraction</span>
+            <div class="time-bar-track">
+              <div class="time-bar-fill distraction" id="time-bar-distraction" style="width: 0%"></div>
+            </div>
+            <span class="time-bar-value" id="time-val-distraction">0m</span>
+          </div>
+          <div class="time-bar-row">
+            <span class="time-bar-label">Neutral</span>
+            <div class="time-bar-track">
+              <div class="time-bar-fill neutral" id="time-bar-neutral" style="width: 0%"></div>
+            </div>
+            <span class="time-bar-value" id="time-val-neutral">0m</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Content Preferences -->
+      <div class="section">
+        <div class="label">Study Format Preferences</div>
+        <div class="content-pref-grid" id="content-pref-grid">
+          <div class="pref-card">
+            <span class="pref-icon">📄</span>
+            <span class="pref-name">Text</span>
+            <span class="pref-value" id="pref-text">0m</span>
+          </div>
+          <div class="pref-card">
+            <span class="pref-icon">🎬</span>
+            <span class="pref-name">Video</span>
+            <span class="pref-value" id="pref-video">0m</span>
+          </div>
+          <div class="pref-card">
+            <span class="pref-icon">🖥️</span>
+            <span class="pref-name">Interactive</span>
+            <span class="pref-value" id="pref-interactive">0m</span>
+          </div>
+          <div class="pref-card">
+            <span class="pref-icon">🎧</span>
+            <span class="pref-name">Audio</span>
+            <span class="pref-value" id="pref-audio">0m</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top Sites This Session -->
+      <div class="section">
+        <div class="label">Top Sites (By Time Spent)</div>
+        <div id="insights-top-sites" class="top-distractions">
+          <div class="empty-list">No data yet</div>
+        </div>
+      </div>
+
+      <!-- ML Stats -->
+      <div class="section">
+        <div class="label">ML Model Status</div>
+        <div class="ml-stats" id="ml-stats">
+          <div class="ml-stat-row">
+            <span>Feedback examples</span>
+            <span id="ml-total-examples">0</span>
+          </div>
+          <div class="ml-stat-row">
+            <span>Personalization</span>
+            <span id="ml-knn-status" class="ml-status-badge">Warming up</span>
+          </div>
         </div>
       </div>
     </div>

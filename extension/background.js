@@ -1,7 +1,23 @@
-// MindForge Chrome Extension — Background Service Worker
-// Central hub: tab monitoring, classification dispatch, WebSocket, session state, break mode
+// MindForge Chrome Extension — Background Service Worker v3.0
+// Central hub: tab monitoring, ML classification, WebSocket, session state, 
+// time tracking, analytics, user feedback, break mode
 
-import { classify, getDomainTier } from './classifier.js';
+import { classify, getDomainTier, ensureMLReady } from './classifier.js';
+import { initKNN, addFeedbackExample, getFeedbackExamples, getKNNStats } from './ml/knnClassifier.js';
+import {
+  onTabActivated as trackerTabActivated,
+  onTabClosed as trackerTabClosed,
+  updateTabClassification,
+  getTimeBreakdown,
+  getPerSiteAnalytics,
+  getSessionAnalytics,
+  resetTracking,
+  persistAnalytics,
+  saveFeedbackExamples,
+  loadFeedbackExamples,
+  loadContentPreferences,
+  saveContentPreferences,
+} from './tracker.js';
 
 const API_URL = 'http://localhost:39871';
 const WS_URL = 'ws://localhost:39871';
@@ -13,17 +29,28 @@ let wsConnection = null;
 let wsReconnectDelay = 1000;
 let wsReconnectTimer = null;
 let desktopAlive = false;
-let lastClassification = {}; // { tabId: { category, confidence, label, hostname } }
+let lastClassification = {}; // { tabId: { category, confidence, label, hostname, contentType, method } }
 
 // ─── Storage helpers (inline for service worker module) ───
+// Using chrome.storage.local (5MB limit) instead of chrome.storage.sync (8KB/item limit)
+// to avoid Resource::kQuotaBytesPerItem quota exceeded errors.
 
 async function _storageGet(key, defaultVal) {
-  const result = await chrome.storage.sync.get(key);
-  return result[key] ?? defaultVal;
+  try {
+    const result = await chrome.storage.local.get(key);
+    return result[key] ?? defaultVal;
+  } catch (err) {
+    console.warn(`[MindForge] storage.get(${key}) error:`, err.message);
+    return defaultVal;
+  }
 }
 
 async function _storageSet(key, value) {
-  await chrome.storage.sync.set({ [key]: value });
+  try {
+    await chrome.storage.local.set({ [key]: value });
+  } catch (err) {
+    console.warn(`[MindForge] storage.set(${key}) error:`, err.message);
+  }
 }
 
 async function getAllowlist() { return await _storageGet('allowlist', []); }
@@ -58,32 +85,51 @@ async function isExtensionEnabled() {
 }
 
 async function addClassificationEntry(entry) {
-  const history = await _storageGet('classificationHistory', []);
-  history.unshift({
-    hostname: entry.hostname,
-    category: entry.category,
-    confidence: entry.confidence,
-    label: entry.label || '',
-    timestamp: Date.now(),
-  });
-  if (history.length > 50) history.length = 50;
-  await _storageSet('classificationHistory', history);
+  try {
+    const history = await _storageGet('classificationHistory', []);
+    history.unshift({
+      hostname: entry.hostname,
+      category: entry.category,
+      confidence: entry.confidence,
+      label: entry.label || '',
+      contentType: entry.contentType || 'text',
+      method: entry.method || '',
+      timestamp: Date.now(),
+    });
+    if (history.length > 50) history.length = 50;
+    await _storageSet('classificationHistory', history);
+  } catch (err) {
+    console.warn('[MindForge] addClassificationEntry error (non-fatal):', err.message);
+  }
 }
 
 // ─── Desktop App Communication ───
 
-async function sendEventToDesktop(url, title, category, confidence) {
+async function sendEventToDesktop(url, title, category, confidence, contentType) {
   try {
     const resp = await fetch(`${API_URL}/browser-event`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, title, category, confidence, timestamp: Date.now() }),
+      body: JSON.stringify({ url, title, category, confidence, contentType, timestamp: Date.now() }),
     });
     const data = await resp.json();
     desktopAlive = true;
     return data;
   } catch {
     desktopAlive = false;
+    return null;
+  }
+}
+
+async function sendAnalyticsToDesktop(analytics) {
+  try {
+    const resp = await fetch(`${API_URL}/analytics/tab-time`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(analytics),
+    });
+    return await resp.json();
+  } catch {
     return null;
   }
 }
@@ -116,7 +162,7 @@ async function fetchSessionStatus() {
 // ─── WebSocket Connection ───
 
 function connectWebSocket() {
-  if (wsConnection && wsConnection.readyState <= 1) return; // Already open or connecting
+  if (wsConnection && wsConnection.readyState <= 1) return;
 
   try {
     wsConnection = new WebSocket(WS_URL);
@@ -124,7 +170,7 @@ function connectWebSocket() {
     wsConnection.onopen = () => {
       console.log('[MindForge] WebSocket connected');
       desktopAlive = true;
-      wsReconnectDelay = 1000; // Reset backoff
+      wsReconnectDelay = 1000;
     };
 
     wsConnection.onmessage = (event) => {
@@ -153,7 +199,7 @@ function connectWebSocket() {
 function scheduleReconnect() {
   if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
   wsReconnectTimer = setTimeout(() => {
-    wsReconnectDelay = Math.min(wsReconnectDelay * 2, 30000); // Exponential backoff, max 30s
+    wsReconnectDelay = Math.min(wsReconnectDelay * 2, 30000);
     connectWebSocket();
   }, wsReconnectDelay);
 }
@@ -171,7 +217,6 @@ function handleWSMessage(data) {
       break;
 
     case 'intervention':
-      // Forward to active tab's content script
       forwardToActiveTab({ type: 'INTERVENTION', message: data.message, score: data.score });
       break;
 
@@ -184,15 +229,25 @@ function handleWSMessage(data) {
         startTime: data.startTime || Date.now(),
         elapsedMinutes: 0,
       };
-      // Re-classify current tab with new session context
+      // Reset tracking for new session
+      resetTracking();
       classifyActiveTab();
       break;
 
-    case 'session_ended':
+    case 'session_ended': {
+      // Send analytics to desktop before clearing
+      const analytics = getSessionAnalytics();
+      sendAnalyticsToDesktop(analytics).catch(() => {});
+      // Save content preferences
+      const breakdown = getTimeBreakdown();
+      saveContentPreferences(breakdown.contentType).catch(() => {});
+      // Persist analytics
+      persistAnalytics().catch(() => {});
+
       sessionState = { active: false, goal: '', score: 0, label: '', startTime: 0 };
-      // Tell all tabs to hide overlays
       broadcastToAllTabs({ type: 'HIDE_OVERLAY' });
       break;
+    }
 
     case 'session_status':
       if (data.active) {
@@ -256,9 +311,12 @@ async function classifyTab(tabId, url, title) {
     return;
   }
 
-  // Build extracted content — hostname from URL first (fast), then try content script
+  // Build extracted content
   let hostname = '';
   try { hostname = new URL(url).hostname; } catch {}
+
+  // Track tab activation
+  trackerTabActivated(tabId, url, hostname);
 
   let extractedContent;
   try {
@@ -284,20 +342,26 @@ async function classifyTab(tabId, url, title) {
     sessionState.active
   );
 
-  // Store result
+  // Store result (now includes contentType and method)
   lastClassification[tabId] = { ...result, hostname: extractedContent.hostname };
-  console.log(`[MindForge] ▸ Tab ${tabId} classified: ${result.category} (${result.confidence.toFixed(2)}) — ${extractedContent.hostname} — session:${sessionState.active}`);
+  console.log(`[MindForge] ▸ Tab ${tabId} classified: ${result.category} (${result.confidence.toFixed(2)}) [${result.method}] — ${extractedContent.hostname} — contentType: ${result.contentType} — session:${sessionState.active}`);
 
-  // Log to history
-  await addClassificationEntry({
+  // Update tracker with classification result
+  updateTabClassification(tabId, result.category, result.contentType);
+
+  // Log to history (non-blocking — errors here must NOT prevent overlay display)
+  addClassificationEntry({
     hostname: extractedContent.hostname,
     category: result.category,
     confidence: result.confidence,
     label: result.label,
-  });
+    contentType: result.contentType,
+    method: result.method,
+  }).catch(err => console.warn('[MindForge] History log error:', err.message));
 
-  // Send event to desktop app
-  await sendEventToDesktop(url, extractedContent.title, result.category, result.confidence);
+  // Send event to desktop app (non-blocking)
+  sendEventToDesktop(url, extractedContent.title, result.category, result.confidence, result.contentType)
+    .catch(err => console.warn('[MindForge] Desktop event error:', err.message));
 
   // Determine UI action based on classification
   if (!sessionState.active) {
@@ -348,7 +412,14 @@ async function classifyTab(tabId, url, title) {
       });
     } catch (e) { console.warn('[MindForge] sendMessage error (productive):', e.message); }
   } else {
+    // Neutral — start a 3-minute timer that will prompt the user
     try {
+      await chrome.tabs.sendMessage(tabId, {
+        type: 'SHOW_NEUTRAL_TIMER',
+        goal: sessionState.goal,
+        hostname: extractedContent.hostname,
+        delayMs: 3 * 60 * 1000, // 3 minutes
+      });
       await chrome.tabs.sendMessage(tabId, {
         type: 'UPDATE_INDICATOR',
         category: 'neutral',
@@ -391,9 +462,10 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   }
 });
 
-// Clean up classification cache when tabs close
+// Clean up classification cache and tracker when tabs close
 chrome.tabs.onRemoved.addListener((tabId) => {
   delete lastClassification[tabId];
+  trackerTabClosed(tabId);
 });
 
 // ─── Message Handler ───
@@ -425,14 +497,12 @@ async function handleMessage(message, sender) {
       const minutes = message.minutes || 5;
       const endsAt = Date.now() + minutes * 60 * 1000;
       await updateSettings({ breakModeActive: true, breakModeEndsAt: endsAt });
-      // Hide all overlays
       await broadcastToAllTabs({ type: 'HIDE_OVERLAY', reason: 'break' });
       return { ok: true, endsAt };
     }
 
     case 'END_BREAK':
       await updateSettings({ breakModeActive: false, breakModeEndsAt: 0 });
-      // Re-classify active tab
       await classifyActiveTab();
       return { ok: true };
 
@@ -444,7 +514,6 @@ async function handleMessage(message, sender) {
         list.push(h);
         await _storageSet('allowlist', list);
       }
-      // Re-classify active tab
       await classifyActiveTab();
       return { ok: true, allowlist: list };
     }
@@ -488,6 +557,62 @@ async function handleMessage(message, sender) {
       return { ok: true };
     }
 
+    // ═══════════════════════════════════════
+    //  NEW: User Feedback for ML Learning
+    // ═══════════════════════════════════════
+    case 'SUBMIT_FEEDBACK': {
+      // User labeled a page as productive/distraction via popup
+      const extractedContent = {
+        title: message.title || '',
+        url: message.url || '',
+        hostname: message.hostname || '',
+        content: message.content || '',
+      };
+      const category = message.category; // productive or distraction
+      const goalText = sessionState.goal || '';
+
+      const example = addFeedbackExample(extractedContent, category, goalText);
+
+      // Persist feedback to storage
+      const allExamples = getFeedbackExamples();
+      await saveFeedbackExamples(allExamples);
+
+      // Re-classify active tab with updated ML model
+      await classifyActiveTab();
+
+      console.log(`[MindForge] User feedback: ${category} for ${message.hostname} (goal: "${goalText}")`);
+      return { ok: true, totalExamples: allExamples.length };
+    }
+
+    // ═══════════════════════════════════════
+    //  NEW: Analytics Endpoints
+    // ═══════════════════════════════════════
+    case 'GET_ANALYTICS': {
+      const timeBreakdown = getTimeBreakdown();
+      const perSite = getPerSiteAnalytics();
+      const knnStats = getKNNStats();
+      return {
+        timeBreakdown,
+        perSite,
+        mlStats: knnStats,
+        sessionActive: sessionState.active,
+        sessionGoal: sessionState.goal,
+      };
+    }
+
+    case 'GET_CONTENT_PREFERENCES': {
+      const prefs = await loadContentPreferences();
+      const current = getTimeBreakdown();
+      return {
+        history: prefs,
+        current: current.contentType,
+      };
+    }
+
+    case 'GET_ML_STATS': {
+      return getKNNStats();
+    }
+
     case 'UPDATE_EXTENSION_ENABLED': {
       await updateSettings({ extensionEnabled: message.enabled });
       if (!message.enabled) {
@@ -507,11 +632,9 @@ async function handleMessage(message, sender) {
       return { allowlist: await getAllowlist(), blocklist: await getBlocklist() };
 
     case 'CONTENT_EXTRACTED': {
-      // Content script auto-extracted page content — run classification
       const tabId = sender.tab?.id;
       const tabUrl = sender.tab?.url;
       if (tabId && message.data) {
-        // Don't await — fire and forget so sendResponse isn't delayed
         classifyTab(tabId, tabUrl || message.data.url, message.data.title).catch(() => {});
       }
       return { ok: true };
@@ -534,7 +657,6 @@ async function injectContentScriptsIntoExistingTabs() {
         });
         console.log(`[MindForge] Injected into tab ${tab.id}: ${tab.url}`);
       } catch (e) {
-        // Some tabs may reject injection (e.g. chrome web store)
         console.log(`[MindForge] Could not inject into tab ${tab.id}: ${e.message}`);
       }
     }
@@ -544,7 +666,53 @@ async function injectContentScriptsIntoExistingTabs() {
 }
 
 async function initialize() {
-  console.log('[MindForge] Extension v2.2 initializing...');
+  console.log('[MindForge] Extension v3.0 initializing (ML-enhanced)...');
+
+  // ─── One-time migration: sync → local storage ───
+  // Previous versions used chrome.storage.sync (8KB/item limit) which caused
+  // Resource::kQuotaBytesPerItem errors. Migrate any existing data to local.
+  try {
+    const migrated = await chrome.storage.local.get('_migrated_from_sync');
+    if (!migrated._migrated_from_sync) {
+      console.log('[MindForge] Migrating data from sync → local storage...');
+      const syncData = await chrome.storage.sync.get(null); // get everything
+      if (syncData && Object.keys(syncData).length > 0) {
+        // Copy settings/lists (skip overly large history to avoid issues)
+        const toMigrate = {};
+        for (const [key, val] of Object.entries(syncData)) {
+          if (key === 'classificationHistory') continue; // skip — too large
+          toMigrate[key] = val;
+        }
+        if (Object.keys(toMigrate).length > 0) {
+          await chrome.storage.local.set(toMigrate);
+          console.log(`[MindForge] Migrated ${Object.keys(toMigrate).length} keys from sync`);
+        }
+      }
+      // Clear sync storage to free quota
+      await chrome.storage.sync.clear();
+      await chrome.storage.local.set({ _migrated_from_sync: true });
+      console.log('[MindForge] Sync storage cleared, migration complete');
+    }
+  } catch (err) {
+    console.warn('[MindForge] Migration error (non-fatal):', err.message);
+  }
+
+  // Initialize ML models
+  try {
+    ensureMLReady();
+    console.log('[MindForge] ML models loaded');
+  } catch (err) {
+    console.error('[MindForge] ML init error:', err);
+  }
+
+  // Load user feedback for KNN
+  try {
+    const feedbackExamples = await loadFeedbackExamples();
+    initKNN(feedbackExamples);
+  } catch (err) {
+    console.warn('[MindForge] Could not load feedback examples:', err.message);
+    initKNN([]);
+  }
 
   // Check desktop app status
   await fetchSessionStatus();
@@ -565,12 +733,16 @@ async function initialize() {
 
 // Run on service worker start
 initialize();
-console.log('[MindForge] Service worker script loaded (v2.2)');
+console.log('[MindForge] Service worker script loaded (v3.0 — ML-enhanced)');
 
-// Periodic session status check (every 30s)
+// Periodic session status check (every 30s) + analytics persistence
 setInterval(async () => {
   await fetchSessionStatus();
   if (!wsConnection || wsConnection.readyState > 1) {
     connectWebSocket();
+  }
+  // Periodically persist analytics
+  if (sessionState.active) {
+    persistAnalytics().catch(() => {});
   }
 }, 30000);

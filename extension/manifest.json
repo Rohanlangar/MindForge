@@ -2,14 +2,15 @@
   "manifest_version": 3,
   "name": "MindForge",
   "description": "Focus tracking companion for MindForge desktop app",
-  "version": "2.0.0",
+  "version": "3.0.0",
 
   "permissions": [
     "tabs",
     "activeTab",
     "storage",
     "notifications",
-    "scripting"
+    "scripting",
+    "unlimitedStorage"
   ],
 
   "host_permissions": [

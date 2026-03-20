@@ -371,3 +371,104 @@
   color: #555570;
   margin-bottom: 4px;
 }
+
+/* ─── Neutral Site Timer Popup ─── */
+
+.mf-neutral-timer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2147483646;
+  background: rgba(18, 18, 31, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid rgba(186, 117, 23, 0.2);
+  padding: 14px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 13px;
+  color: #e8e8f0;
+  animation: mf-slideDown 0.35s ease-out;
+  box-shadow: 0 4px 28px rgba(0, 0, 0, 0.45), 0 0 16px rgba(186, 117, 23, 0.08);
+}
+
+.mf-neutral-timer-icon {
+  font-size: 20px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 6px rgba(186, 117, 23, 0.3));
+}
+
+.mf-neutral-timer-text {
+  color: #a0a0b8;
+  flex: 1;
+  min-width: 200px;
+  line-height: 1.4;
+}
+
+.mf-neutral-timer-text strong {
+  color: #BA7517;
+  font-weight: 600;
+}
+
+.mf-neutral-timer-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mf-neutral-timer-btn {
+  padding: 7px 16px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  transition: all 0.2s ease;
+  font-family: 'Inter', sans-serif;
+  outline: none;
+}
+
+.mf-neutral-timer-btn:hover {
+  transform: scale(1.04);
+}
+
+.mf-neutral-timer-btn:active {
+  transform: scale(0.96);
+}
+
+.mf-neutral-timer-btn-remind {
+  background: rgba(186, 117, 23, 0.15);
+  color: #d4a24a;
+  border: 1px solid rgba(186, 117, 23, 0.25);
+}
+
+.mf-neutral-timer-btn-remind:hover {
+  background: rgba(186, 117, 23, 0.25);
+  box-shadow: 0 2px 12px rgba(186, 117, 23, 0.2);
+}
+
+.mf-neutral-timer-btn-back {
+  background: linear-gradient(135deg, #7C5CFC, #A855F7);
+  color: white;
+  box-shadow: 0 2px 12px rgba(124, 92, 252, 0.25);
+}
+
+.mf-neutral-timer-btn-back:hover {
+  box-shadow: 0 4px 18px rgba(124, 92, 252, 0.4);
+}
+
+.mf-neutral-timer-btn-dismiss {
+  background: rgba(255, 255, 255, 0.05);
+  color: #666680;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.mf-neutral-timer-btn-dismiss:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #8888a0;
+}
