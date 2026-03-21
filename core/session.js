@@ -69,6 +69,9 @@ function endSession() {
   // Compute time breakdown
   const breakdown = computeTimeBreakdown(session.events);
 
+  // Compute content type breakdown
+  const contentTypeBreakdown = computeContentTypeBreakdown(session.events);
+
   // Deep work minutes = minutes with score >= 70
   const deepWorkMinutes = Math.round(
     (session.scores.filter(s => s >= 70).length * 30) / 60 // each score = 30s cycle
@@ -84,6 +87,7 @@ function endSession() {
     deep_work_minutes: deepWorkMinutes,
     total_events: session.events.length,
     breakdown,
+    contentTypeBreakdown,
     scores: [...session.scores],
   };
 
@@ -98,7 +102,7 @@ function endSession() {
 /**
  * Add an event to the current session
  */
-function addEvent(source, appName, url, category, isIdle = false) {
+function addEvent(source, appName, url, category, isIdle = false, contentType = 'text') {
   if (!currentSession) return;
 
   currentSession.events.push({
@@ -108,6 +112,7 @@ function addEvent(source, appName, url, category, isIdle = false) {
     url,
     category,
     is_idle: isIdle,
+    contentType: contentType || 'text',
   });
 
   // Keep memory bounded: only keep last 5 minutes of events
@@ -227,6 +232,35 @@ function computeTimeBreakdown(events) {
     browser: Math.round(browser / 1000),
     neutral: Math.round(neutral / 1000),
     idle: Math.round(idle / 1000),
+  };
+}
+
+/**
+ * Compute content type breakdown from events array
+ */
+function computeContentTypeBreakdown(events) {
+  if (events.length === 0) return { text: 0, video: 0, interactive: 0, audio: 0 };
+
+  let text = 0, video = 0, interactive = 0, audio = 0;
+  const now = Date.now();
+
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    const next = (i + 1 < events.length) ? events[i + 1].timestamp : now;
+    const dur = Math.max(0, next - e.timestamp);
+
+    const ct = e.contentType || 'text';
+    if (ct === 'video') video += dur;
+    else if (ct === 'interactive') interactive += dur;
+    else if (ct === 'audio') audio += dur;
+    else text += dur;
+  }
+
+  return {
+    text: Math.round(text / 1000),
+    video: Math.round(video / 1000),
+    interactive: Math.round(interactive / 1000),
+    audio: Math.round(audio / 1000),
   };
 }
 

@@ -9,6 +9,10 @@ const {
   getDailyHabits,
   updateHabit,
   getDB,
+  insertTabAnalytics,
+  getContentPreferences,
+  getTimeBreakdownDB,
+  getStudyHabits,
   getAnalyticsData,
   getTodaySummary,
 } = require('./db');
@@ -178,12 +182,73 @@ or
 
     app.post('/browser-event', async (req, res) => {
       try {
-        const { url, category } = req.body;
+        const { url, category, contentType } = req.body;
         // During active session, add to session memory
         if (session.isActive()) {
-          session.addEvent('chrome', 'Chrome', url, category || 'browser');
+          session.addEvent('chrome', 'Chrome', url, category || 'browser', false, contentType || 'text');
         }
         res.json({ ok: true });
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+    // ═══════════════════════════════════════════
+    //  ANALYTICS ENDPOINTS (NEW)
+    // ═══════════════════════════════════════════
+
+    // Receive per-tab time analytics from extension
+    app.post('/analytics/tab-time', async (req, res) => {
+      try {
+        const { timeBreakdown, perSite, timestamp } = req.body;
+        const sessionId = session.isActive() ? session.getStatus().id : null;
+
+        // Store per-site data
+        if (perSite && perSite.length > 0) {
+          await insertTabAnalytics(perSite.map(site => ({
+            session_id: sessionId,
+            hostname: site.hostname,
+            url: '',
+            category: site.category,
+            content_type: site.contentType,
+            active_seconds: site.totalSeconds,
+            timestamp: timestamp || Date.now(),
+          })));
+        }
+
+        res.json({ ok: true });
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+    // Get content type preferences
+    app.get('/analytics/content-preferences', async (req, res) => {
+      try {
+        const days = parseInt(req.query.days) || 7;
+        const data = await getContentPreferences(days);
+        res.json(data);
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+    // Get time breakdown (productive/distraction/neutral)
+    app.get('/analytics/time-breakdown', async (req, res) => {
+      try {
+        const days = parseInt(req.query.days) || 7;
+        const data = await getTimeBreakdownDB(days);
+        res.json(data);
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+    // Get study habit insights
+    app.get('/analytics/study-habits', async (req, res) => {
+      try {
+        const data = await getStudyHabits();
+        res.json(data);
       } catch (err) {
         res.status(500).json({ error: err.message });
       }

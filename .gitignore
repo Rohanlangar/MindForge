@@ -112,3 +112,5 @@ Thumbs.db
 dist-electron/
 release/
 *.asar
+
+CODEBASE_ANALYSIS.md
