@@ -1,4 +1,4 @@
-const { execFileSync } = require('child_process');
+const { execFileSync, exec } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const session = require('./session');
@@ -53,6 +53,7 @@ const CATEGORIES = {
 let lastApp = null;
 let watcherInterval = null;
 let psScriptPath = null;
+let broadcastFn = null;
 
 function categorizeApp(appName) {
   if (!appName) return 'neutral';
@@ -114,10 +115,28 @@ function getActiveWindowWindows() {
 }
 
 /**
+ * Send a native OS notification (Reliable PowerShell MessageBox)
+ */
+function sendNotification(title, body) {
+  try {
+    const safeTitle = title.replace(/'/g, "''");
+    const safeBody = body.replace(/'/g, "''");
+    const ps = `Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('${safeBody}', '${safeTitle}', 'OK', 'Warning')`;
+    exec(`powershell.exe -NoProfile -WindowStyle Hidden -Command "${ps}"`, (err) => {
+      // Ignore errors from the background ps process
+    });
+    console.log(`[Notification] Pop-up sent: ${title}`);
+  } catch (err) {
+    console.log(`[Notification] ${title}: ${body}`); 
+  }
+}
+
+/**
  * Start polling — writes to SESSION MEMORY (not Supabase)
  * Only records events when a session is active
  */
-async function startWatcher() {
+async function startWatcher(broadcast) {
+  broadcastFn = broadcast || (() => {});
   psScriptPath = createPsScript();
   console.log('[Watcher] PowerShell script ready');
 
@@ -127,6 +146,7 @@ async function startWatcher() {
 
     try {
       const win = getActiveWindowWindows();
+      const config = session.getConfig();
 
       if (!win) {
         session.addEvent('system', 'Idle', null, 'idle', true);
@@ -139,7 +159,17 @@ async function startWatcher() {
 
       const appName = win.processName;
       const title = win.title;
-      const category = categorizeApp(appName);
+      
+      // Determine if app is customized physically or defaulting
+      let isAllowed = false;
+      const lowerApp = appName.toLowerCase();
+      if (config.allowedApps && config.allowedApps.some(a => lowerApp.includes(a))) {
+        isAllowed = true;
+      }
+
+      // Default categorization
+      let category = categorizeApp(appName);
+      if (isAllowed) category = 'productive';
 
       // Always add to session memory (heartbeat every 2s)
       session.addEvent('system', appName, null, category, false);
@@ -148,7 +178,46 @@ async function startWatcher() {
       if (appName !== lastApp) {
         console.log(`[Watcher] ▸ ${appName} (${category}) — "${title}"`);
         lastApp = appName;
+        
+        // Handle new distraction app focused — ONE notification only
+        if (category === 'distraction') {
+          session.setViolationStart(appName, Date.now());
+          
+          if (config.mode === 'exam') {
+            sendNotification('Exam Mode Warning 🚨', `"${appName}" is a distraction. It will be force-closed in 2 minutes.`);
+          } else {
+            sendNotification('Focus Slipping 📉', `"${appName}" is a distraction. Get back to work!`);
+          }
+
+          // Broadcast distraction alert to UI (once)
+          const elapsed = Date.now() - (session.getStatus().startTime || Date.now());
+          const focusMinutes = Math.round(elapsed / 60000);
+          broadcastFn({ type: 'distraction_alert', app: appName, focusMinutes });
+        }
       }
+
+      // ─── EXAM MODE: silent kill after 2 minutes ───
+      if (config.mode === 'exam' && category === 'distraction') {
+        const violationStart = config.violations[appName];
+        if (violationStart) {
+          const elapsedSec = (Date.now() - violationStart) / 1000;
+          
+          if (elapsedSec > 120) {
+            console.log(`[Watcher] 🪓 EXAM MODE: Killing ${appName}.exe (exceeded 2 minutes)`);
+            try {
+              execFileSync('taskkill', ['/IM', `${appName}.exe`, '/F'], { windowsHide: true });
+              session.clearViolation(appName);
+            } catch (err) {
+              console.error(`[Watcher] Failed to kill ${appName}:`, err.message);
+            }
+          }
+        }
+      } else {
+        if (category !== 'distraction') {
+           session.clearViolation(lastApp); 
+        }
+      }
+
     } catch (err) {
       console.error('[Watcher] Error:', err.message);
     }

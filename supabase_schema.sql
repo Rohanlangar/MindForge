@@ -28,7 +28,12 @@ CREATE TABLE IF NOT EXISTS sessions (
   end_time BIGINT,
   goal TEXT,
   avg_score INTEGER,
-  deep_work_minutes INTEGER
+  deep_work_minutes INTEGER,
+  productive_sec INTEGER DEFAULT 0,
+  distraction_sec INTEGER DEFAULT 0,
+  browser_sec INTEGER DEFAULT 0,
+  neutral_sec INTEGER DEFAULT 0,
+  idle_sec INTEGER DEFAULT 0
 );
 
 -- 4. Daily habits table

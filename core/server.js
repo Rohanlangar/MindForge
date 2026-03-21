@@ -13,6 +13,8 @@ const {
   getContentPreferences,
   getTimeBreakdownDB,
   getStudyHabits,
+  getAnalyticsData,
+  getTodaySummary,
 } = require('./db');
 const { startScorer } = require('./scorer');
 const session = require('./session');
@@ -53,14 +55,74 @@ function startServer() {
       res.json({ status: 'alive', version: '1.0.0' });
     });
 
+    // ─── AI Validation (Groq) ───
+    app.post('/ai-validate', async (req, res) => {
+      const { appName } = req.body;
+      if (!appName) return res.status(400).json({ error: 'AppName is required' });
+      
+      try {
+        const apiKey = process.env.GROQ_API_KEY;
+        if (!apiKey) {
+          console.warn('[Server] No GROQ_API_KEY found. Defaulting to true for hackathon testing.');
+          return res.json({ isProductive: true, reason: 'AI disabled' });
+        }
+
+        const prompt = `You are a focus coach AI inside the MindForge app.
+The user wants to add an application to their "Allowed/Productive Apps" list.
+App Name: "${appName}"
+Is this application genuinely productive for focused studying/working, or is it typically a distraction (like games, social media, Netflix)?
+Reply strictly with a JSON object in this exact format:
+{"isProductive": true, "reason": "brief 1 sentence reason"}
+or
+{"isProductive": false, "reason": "brief 1 sentence reason"}`;
+
+        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${apiKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: 'llama-3.1-8b-instant',
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.1
+          })
+        });
+
+        if (!response.ok) {
+           const errText = await response.text();
+           throw new Error(`Groq API error: ${response.status} ${errText}`);
+        }
+
+        const data = await response.json();
+        let content = data.choices[0].message.content;
+        
+        // Safely extract JSON from markdown if model wrapped it
+        const jsonStart = content.indexOf('{');
+        const jsonEnd = content.lastIndexOf('}');
+        if (jsonStart !== -1 && jsonEnd !== -1) {
+          content = content.substring(jsonStart, jsonEnd + 1);
+        }
+        
+        const parsed = JSON.parse(content);
+        
+        console.log(`[AI] Validated "${appName}": Productive=${parsed.isProductive} — ${parsed.reason}`);
+        res.json(parsed);
+      } catch (err) {
+        console.error('[Server] AI validation error:', err.message);
+        // Fallback to allow if API fails
+        res.json({ isProductive: true, reason: 'AI fallback allowed' });
+      }
+    });
+
     // ═══════════════════════════════════════════
     //  SESSION ENDPOINTS (NEW)
     // ═══════════════════════════════════════════
 
     // Start a focus session
     app.post('/session/start', (req, res) => {
-      const { goal } = req.body;
-      const info = session.startSession(goal || 'Focus Session');
+      const { goal, mode, allowedApps } = req.body;
+      const info = session.startSession(goal || 'Focus Session', mode || 'basic', allowedApps || []);
 
       // Broadcast to UI
       broadcast({ type: 'session_started', ...info });
@@ -85,6 +147,11 @@ function startServer() {
             goal: summary.goal,
             avg_score: summary.avg_score,
             deep_work_minutes: summary.deep_work_minutes,
+            productive_sec: summary.breakdown.productive,
+            distraction_sec: summary.breakdown.distraction,
+            browser_sec: summary.breakdown.browser,
+            neutral_sec: summary.breakdown.neutral,
+            idle_sec: summary.breakdown.idle,
           });
 
           // Also push the final score
@@ -229,6 +296,27 @@ function startServer() {
       try {
         const date = req.query.date || new Date().toISOString().slice(0, 10);
         const data = await getDailyHabits(date);
+        res.json(data);
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+    // ─── Analytics ───
+    app.get('/analytics', async (req, res) => {
+      try {
+        const range = req.query.range || 'week';
+        const data = await getAnalyticsData(range);
+        res.json(data);
+      } catch (err) {
+        res.status(500).json({ error: err.message });
+      }
+    });
+
+    // ─── Today Summary ───
+    app.get('/summary/today', async (req, res) => {
+      try {
+        const data = await getTodaySummary();
         res.json(data);
       } catch (err) {
         res.status(500).json({ error: err.message });

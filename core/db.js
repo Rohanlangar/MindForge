@@ -352,6 +352,122 @@ async function getStudyHabits() {
     peakHours,
     avgSessionMinutes,
     totalSessions: (sessions || []).length,
+/**
+ * Get analytics data for a given range (week or month)
+ */
+async function getAnalyticsData(range = 'week') {
+  const days = range === 'month' ? 30 : 7;
+  const since = Date.now() - days * 24 * 60 * 60 * 1000;
+
+  // Get sessions
+  const { data: sessions } = await supabase
+    .from('sessions')
+    .select('*')
+    .gte('start_time', since)
+    .order('start_time', { ascending: true });
+
+  // Get scores
+  const { data: scores } = await supabase
+    .from('scores')
+    .select('timestamp, score')
+    .gte('timestamp', since)
+    .order('timestamp', { ascending: true });
+
+  // Get streaks
+  const { data: habits } = await supabase
+    .from('daily_habits')
+    .select('*')
+    .order('date', { ascending: false })
+    .limit(days);
+
+  // Aggregate daily stats
+  const dailyMap = {};
+  (sessions || []).forEach((s) => {
+    const day = new Date(s.start_time).toISOString().slice(0, 10);
+    if (!dailyMap[day]) dailyMap[day] = { deepWork: 0, sessions: 0, totalScore: 0, scoreCount: 0 };
+    dailyMap[day].deepWork += s.deep_work_minutes || 0;
+    dailyMap[day].sessions += 1;
+    if (s.avg_score) {
+      dailyMap[day].totalScore += s.avg_score;
+      dailyMap[day].scoreCount += 1;
+    }
+  });
+
+  const dailyStats = Object.entries(dailyMap).map(([date, d]) => ({
+    date,
+    deepWork: d.deepWork,
+    sessions: d.sessions,
+    avgScore: d.scoreCount > 0 ? Math.round(d.totalScore / d.scoreCount) : 0,
+  }));
+
+  // Hourly productivity (from scores)
+  const hourlyMap = {};
+  (scores || []).forEach((s) => {
+    const hour = new Date(s.timestamp).getHours();
+    if (!hourlyMap[hour]) hourlyMap[hour] = { total: 0, count: 0 };
+    hourlyMap[hour].total += s.score;
+    hourlyMap[hour].count += 1;
+  });
+
+  const bestHours = Object.entries(hourlyMap)
+    .map(([hour, d]) => ({ hour: parseInt(hour), avgScore: Math.round(d.total / d.count) }))
+    .sort((a, b) => b.avgScore - a.avgScore);
+
+  // Overall stats
+  const totalDeepWork = (sessions || []).reduce((sum, s) => sum + (s.deep_work_minutes || 0), 0);
+  const allScores = (sessions || []).filter(s => s.avg_score).map(s => s.avg_score);
+  const avgScore = allScores.length > 0 ? Math.round(allScores.reduce((a, b) => a + b, 0) / allScores.length) : 0;
+  const currentStreak = habits && habits.length > 0 ? (habits[0].streak_count || 0) : 0;
+
+  // Best day
+  let bestDay = null;
+  dailyStats.forEach(d => {
+    if (!bestDay || d.deepWork > bestDay.deepWork) bestDay = d;
+  });
+
+  return {
+    dailyStats,
+    bestHours,
+    totalDeepWork,
+    avgScore,
+    totalSessions: (sessions || []).length,
+    currentStreak,
+    bestDay: bestDay ? bestDay.date : null,
+  };
+}
+
+/**
+ * Get today's summary
+ */
+async function getTodaySummary() {
+  const today = new Date().toISOString().slice(0, 10);
+  const startOfDay = new Date(today).getTime();
+  const endOfDay = startOfDay + 24 * 60 * 60 * 1000;
+
+  // Today's sessions
+  const { data: sessions } = await supabase
+    .from('sessions')
+    .select('*')
+    .gte('start_time', startOfDay)
+    .lt('start_time', endOfDay);
+
+  // Today's habits
+  const habits = await getDailyHabits(today);
+
+  const totalSessions = (sessions || []).length;
+  const totalDeepWork = (sessions || []).reduce((sum, s) => sum + (s.deep_work_minutes || 0), 0);
+  const allScores = (sessions || []).filter(s => s.avg_score).map(s => s.avg_score);
+  const avgScore = allScores.length > 0 ? Math.round(allScores.reduce((a, b) => a + b, 0) / allScores.length) : 0;
+
+  const habitsCompleted = [habits.read_done, habits.meditation_done, habits.session_done].filter(Boolean).length;
+
+  return {
+    totalSessions,
+    totalDeepWork,
+    avgScore,
+    habitsCompleted,
+    habitsTotal: 3,
+    streak: habits.streak_count || 0,
   };
 }
 
@@ -370,4 +486,6 @@ module.exports = {
   getContentPreferences,
   getTimeBreakdownDB,
   getStudyHabits,
+  getAnalyticsData,
+  getTodaySummary,
 };

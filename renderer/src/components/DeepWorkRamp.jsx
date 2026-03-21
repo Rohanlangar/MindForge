@@ -40,7 +40,7 @@ export default function DeepWorkRamp() {
   }));
 
   return (
-    <div className="glass-card p-6 h-full flex flex-col">
+    <div className="premium-card p-6 h-full flex flex-col">
       <div className="flex items-center justify-between mb-5">
         <div>
           <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -51,11 +51,7 @@ export default function DeepWorkRamp() {
           </p>
         </div>
         <div
-          className="px-3 py-1.5 rounded-lg text-xs font-semibold"
-          style={{
-            background: 'var(--accent-purple-glow)',
-            color: 'var(--accent-purple)',
-          }}
+          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-800 text-zinc-300 border border-zinc-700"
         >
           🎯 Target: {data.current_target} min
         </div>
@@ -73,28 +69,24 @@ export default function DeepWorkRamp() {
               <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                 Today's best: <span className="font-bold" style={{ color: 'var(--text-primary)' }}>{data.today_best} min</span>
               </span>
-              <span className="text-xs font-bold" style={{ color: progressPercent >= 100 ? 'var(--score-green)' : 'var(--accent-purple)' }}>
+              <span className="text-xs font-bold" style={{ color: progressPercent >= 100 ? 'var(--score-green)' : 'var(--text-primary)' }}>
                 {progressPercent}%
               </span>
             </div>
             {/* Progress bar */}
-            <div className="h-3 rounded-full overflow-hidden"
-              style={{ background: 'rgba(124, 92, 252, 0.1)' }}>
+            <div className="h-2 rounded-full overflow-hidden bg-zinc-800">
               <div
                 className="h-full rounded-full transition-all duration-1000 ease-out"
                 style={{
                   width: `${progressPercent}%`,
-                  background: progressPercent >= 100 ? 'var(--gradient-green)' : 'var(--gradient-purple)',
-                  boxShadow: progressPercent >= 100
-                    ? '0 0 12px var(--score-green-glow)'
-                    : '0 0 12px var(--accent-purple-glow)',
+                  background: progressPercent >= 100 ? 'var(--score-green)' : 'var(--text-secondary)'
                 }}
               />
             </div>
           </div>
 
           {/* Weekly history chart */}
-          <div className="flex-1 min-h-0">
+          <div className="flex-1 min-h-0 mt-2">
             <span className="text-[10px] font-medium uppercase tracking-wider block mb-2"
               style={{ color: 'var(--text-tertiary)' }}>
               This Week
@@ -105,24 +97,25 @@ export default function DeepWorkRamp() {
                   dataKey="date"
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fill: '#555570', fontSize: 10 }}
+                  tick={{ fill: 'var(--text-secondary)', fontSize: 10 }}
                 />
                 <YAxis hide />
                 <Tooltip
                   contentStyle={{
-                    background: '#12121f',
-                    border: '1px solid rgba(255,255,255,0.06)',
+                    background: 'var(--bg-card-hover)',
+                    border: '1px solid var(--border)',
                     borderRadius: 8,
                     fontSize: 11,
-                    color: '#e8e8f0',
+                    color: 'var(--text-primary)',
                   }}
+                  itemStyle={{ color: 'var(--text-primary)' }}
                 />
-                <Bar dataKey="target" radius={[4, 4, 0, 0]} opacity={0.15} fill="#7C5CFC" />
+                <Bar dataKey="target" radius={[4, 4, 0, 0]} fill="var(--bg-secondary)" />
                 <Bar dataKey="achieved" radius={[4, 4, 0, 0]}>
                   {chartData.map((entry, idx) => (
                     <Cell
                       key={idx}
-                      fill={entry.success ? '#1D9E75' : '#7C5CFC'}
+                      fill={entry.success ? 'var(--score-green)' : 'var(--text-tertiary)'}
                     />
                   ))}
                 </Bar>
@@ -131,9 +124,8 @@ export default function DeepWorkRamp() {
           </div>
 
           {/* Tip */}
-          <div className="mt-3 px-3 py-2 rounded-lg"
-            style={{ background: 'rgba(124, 92, 252, 0.08)' }}>
-            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+          <div className="mt-3 px-3 py-2 rounded-lg bg-zinc-800/50 border border-zinc-800">
+            <p className="text-[11px] font-medium text-zinc-400">
               {untilIncrease > 0
                 ? `${untilIncrease} more success${untilIncrease > 1 ? 'es' : ''} → target increases to ${data.current_target + 5} min`
                 : '🎉 Target will increase tomorrow!'}

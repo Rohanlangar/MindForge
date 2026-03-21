@@ -85,10 +85,9 @@ function MeditationTimer({ onComplete }) {
       {!running && seconds === 300 && (
         <button
           onClick={start}
-          className="px-4 py-2 rounded-xl text-sm font-semibold transition-all duration-200 hover:scale-105"
-          style={{ background: 'var(--gradient-purple)', color: 'white' }}
+          className="btn-primary w-full py-2.5 mt-2 text-xs"
         >
-          Start Meditation
+          Begin
         </button>
       )}
       {running && (
@@ -109,10 +108,9 @@ function MeditationTimer({ onComplete }) {
 function HabitCard({ icon, title, description, done, onComplete, children }) {
   return (
     <div
-      className="glass-card p-5 flex flex-col transition-all duration-300"
+      className="premium-card p-6 flex flex-col transition-all duration-300"
       style={{
-        borderColor: done ? 'rgba(29, 158, 117, 0.3)' : 'var(--glass-border)',
-        boxShadow: done ? '0 0 20px rgba(29, 158, 117, 0.1)' : 'var(--glass-shadow)',
+        borderColor: done ? 'var(--score-green)' : 'var(--border)',
       }}
     >
       <div className="flex items-start justify-between mb-3">
@@ -143,8 +141,7 @@ function HabitCard({ icon, title, description, done, onComplete, children }) {
           !done && onComplete && (
             <button
               onClick={onComplete}
-              className="px-5 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200 hover:scale-105"
-              style={{ background: 'var(--gradient-purple)', color: 'white' }}
+              className="btn-primary w-full py-2.5 text-xs font-semibold"
             >
               Mark Complete
             </button>
@@ -211,30 +208,20 @@ export default function DailyHabits() {
           </p>
         </div>
 
-        {/* Streak */}
-        <div className="flex items-center gap-3">
-          <div
-            className="px-4 py-2 rounded-xl text-center"
-            style={{ background: 'rgba(255, 140, 0, 0.1)' }}
-          >
-            <span className="text-2xl">🔥</span>
-            <span className="ml-2 text-lg font-black tabular-nums" style={{ color: '#FF8C00' }}>
-              {habits.streak_count}
-            </span>
-            <span className="ml-1 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              day streak
-            </span>
+          <div className="flex items-center gap-2">
+            <div className="px-4 py-1.5 rounded-lg flex items-center bg-zinc-800 border border-zinc-700">
+              <span className="text-sm mr-2">🔥</span>
+              <span className="text-sm font-bold text-amber-500 tabular-nums">
+                {habits.streak_count}
+              </span>
+              <span className="ml-1 text-[10px] font-medium text-zinc-400 uppercase tracking-widest">
+                Streak
+              </span>
+            </div>
+            <div className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${completedCount === 3 ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20' : 'bg-zinc-800 text-zinc-400 border-zinc-700'}`}>
+              {completedCount}/3 Done
+            </div>
           </div>
-          <div
-            className="px-3 py-2 rounded-xl text-xs font-semibold"
-            style={{
-              background: completedCount === 3 ? 'rgba(29, 158, 117, 0.15)' : 'rgba(124, 92, 252, 0.1)',
-              color: completedCount === 3 ? 'var(--score-green)' : 'var(--accent-purple)',
-            }}
-          >
-            {completedCount}/3 done
-          </div>
-        </div>
       </div>
 
       {loading ? (
