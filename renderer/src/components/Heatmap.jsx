@@ -6,15 +6,12 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 
 function getHeatColor(score) {
-  if (score === null || score === undefined) return 'rgba(255,255,255,0.03)';
-  if (score >= 80) return '#1D9E75';
-  if (score >= 70) return '#2AAF7F';
-  if (score >= 60) return '#4DB88A';
-  if (score >= 50) return '#BA7517';
-  if (score >= 40) return '#C4842E';
-  if (score >= 30) return '#D85A30';
-  if (score >= 20) return '#B8432A';
-  return '#8B2D1F';
+  if (score === null || score === undefined) return 'var(--bg-secondary)'; // Empty
+  if (score >= 80) return '#10b981'; // emerald-500
+  if (score >= 60) return '#059669'; // emerald-600
+  if (score >= 40) return '#047857'; // emerald-700
+  if (score >= 20) return '#065f46'; // emerald-800
+  return '#064e3b'; // emerald-900
 }
 
 export default function Heatmap() {
@@ -42,7 +39,7 @@ export default function Heatmap() {
   });
 
   return (
-    <div className="glass-card p-6 h-full flex flex-col">
+    <div className="premium-card p-6 h-full flex flex-col">
       <div className="flex items-center justify-between mb-4">
         <div>
           <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -53,12 +50,12 @@ export default function Heatmap() {
           </p>
         </div>
         {/* Legend */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 pt-2">
           <span className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>Low</span>
-          {[20, 40, 60, 80].map((v) => (
+          {[0, 20, 40, 60, 80].map((v) => (
             <div
               key={v}
-              className="w-3 h-3 rounded-sm"
+              className="w-3 h-3 rounded-[2px]"
               style={{ background: getHeatColor(v) }}
             />
           ))}
@@ -71,14 +68,14 @@ export default function Heatmap() {
           <span className="text-sm" style={{ color: 'var(--text-tertiary)' }}>Loading heatmap...</span>
         </div>
       ) : (
-        <div className="flex-1 overflow-x-auto">
-          <div className="flex gap-0.5" style={{ minWidth: 500 }}>
+        <div className="flex-1 overflow-x-auto pb-2">
+          <div className="flex gap-1" style={{ minWidth: 500 }}>
             {/* Hour labels */}
-            <div className="flex flex-col gap-0.5 mr-1 pt-5">
+            <div className="flex flex-col gap-1 mr-2 pt-5">
               {HOURS.filter((h) => h % 3 === 0).map((h) => (
                 <div
                   key={h}
-                  className="text-[9px] text-right pr-1 flex items-center justify-end"
+                  className="text-[9px] text-right font-medium pr-1 flex items-center justify-end"
                   style={{
                     color: 'var(--text-tertiary)',
                     height: `${(3 * 100) / 24}%`,
@@ -92,10 +89,10 @@ export default function Heatmap() {
 
             {/* Grid columns = days */}
             {DAYS.map((day, dayIdx) => (
-              <div key={day} className="flex-1 flex flex-col gap-0.5">
+              <div key={day} className="flex-1 flex flex-col gap-1">
                 <span
-                  className="text-[10px] text-center font-medium mb-0.5"
-                  style={{ color: 'var(--text-secondary)' }}
+                  className="text-[10px] text-center font-semibold mb-1"
+                  style={{ color: 'var(--text-tertiary)' }}
                 >
                   {day}
                 </span>
@@ -106,12 +103,12 @@ export default function Heatmap() {
                   return (
                     <div
                       key={key}
-                      className="rounded-sm transition-all duration-200 cursor-pointer relative"
+                      className="rounded-[3px] transition-all duration-150 cursor-pointer relative"
                       style={{
                         background: getHeatColor(score),
                         aspectRatio: '1',
-                        opacity: isHovered ? 1 : 0.85,
-                        transform: isHovered ? 'scale(1.2)' : 'scale(1)',
+                        opacity: isHovered ? 1 : 0.9,
+                        transform: isHovered ? 'scale(1.15)' : 'scale(1)',
                         zIndex: isHovered ? 10 : 1,
                       }}
                       onMouseEnter={() => setHoveredCell(key)}
@@ -119,10 +116,10 @@ export default function Heatmap() {
                     >
                       {isHovered && score !== undefined && (
                         <div
-                          className="absolute -top-8 left-1/2 -translate-x-1/2 px-2 py-1 rounded text-[10px] font-medium whitespace-nowrap z-20"
+                          className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-1 rounded-[4px] text-[10px] font-bold whitespace-nowrap shadow-lg z-20"
                           style={{
-                            background: 'var(--bg-card)',
-                            border: '1px solid var(--glass-border)',
+                            background: 'var(--bg-card-hover)',
+                            border: '1px solid var(--border)',
                             color: 'var(--text-primary)',
                           }}
                         >

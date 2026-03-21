@@ -19,7 +19,7 @@ let currentSession = null;
 /**
  * Start a new focus session
  */
-function startSession(goal = 'Focus Session') {
+function startSession(goal = 'Focus Session', mode = 'basic', allowedApps = []) {
   if (currentSession) {
     console.log('[Session] Session already active, ending previous one first');
     const summary = endSession();
@@ -30,15 +30,20 @@ function startSession(goal = 'Focus Session') {
     id: crypto.randomUUID(),
     startTime: Date.now(),
     goal,
+    mode, // 'basic' or 'exam'
+    allowedApps: allowedApps.map(a => a.toLowerCase()),
     events: [],
     scores: [],
+    violations: {}, // track violation start times
   };
 
-  console.log(`[Session] ▶ Started: "${goal}" (ID: ${currentSession.id.slice(0, 8)})`);
+  console.log(`[Session] ▶ Started: "${goal}" (ID: ${currentSession.id.slice(0, 8)}) [Mode: ${mode}]`);
   return {
     id: currentSession.id,
     startTime: currentSession.startTime,
     goal,
+    mode,
+    allowedApps,
   };
 }
 
@@ -157,6 +162,8 @@ function getStatus() {
     active: true,
     id: currentSession.id,
     goal: currentSession.goal,
+    mode: currentSession.mode,
+    allowedApps: currentSession.allowedApps,
     startTime: currentSession.startTime,
     elapsedMinutes,
     totalScores: currentSession.scores.length,
@@ -165,6 +172,32 @@ function getStatus() {
       ? Math.round(currentSession.scores.reduce((a, b) => a + b, 0) / currentSession.scores.length)
       : 0,
   };
+}
+
+/**
+ * Get internal session config (for watcher)
+ */
+function getConfig() {
+  if (!currentSession) return null;
+  return {
+    mode: currentSession.mode,
+    allowedApps: currentSession.allowedApps,
+    violations: currentSession.violations,
+  };
+}
+
+/**
+ * Update violation trackers
+ */
+function setViolationStart(appName, timestamp) {
+  if (!appName) return;
+  if (!currentSession.violations[appName]) {
+    currentSession.violations[appName] = timestamp;
+  }
+}
+function clearViolation(appName) {
+  if (!appName) return;
+  delete currentSession.violations[appName];
 }
 
 /**
@@ -205,4 +238,7 @@ module.exports = {
   getRecentSessionEvents,
   isActive,
   getStatus,
+  getConfig,
+  setViolationStart,
+  clearViolation,
 };

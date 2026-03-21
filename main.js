@@ -3,7 +3,7 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const { initDB } = require('./core/db');
-const { startServer } = require('./core/server');
+const { startServer, broadcast } = require('./core/server');
 const { startWatcher } = require('./core/watcher');
 
 let mainWindow;
@@ -33,7 +33,7 @@ app.whenReady().then(async () => {
   }
 
   // Start system watcher
-  await startWatcher();
+  await startWatcher(broadcast);
 
   // Create main window
   mainWindow = new BrowserWindow({
